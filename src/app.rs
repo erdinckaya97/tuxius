@@ -372,6 +372,7 @@ pub fn add(store: &mut Store, opts: AddOptions) -> Result<()> {
         password: None,
         keychain: false,
         last_used: None,
+        order: store.next_order(),
         changed: None,
     };
     setup_login(&mut server, method, password)?;
@@ -539,6 +540,142 @@ pub fn remove(store: &mut Store, name: Option<String>, yes: bool, revoke: bool) 
     }
     ui::ok(&fill(t().removed, &[&ui::bold(&server.name)]));
     Ok(())
+}
+
+fn prompt_position(store: &Store, ordered: &[usize], from_pos: usize) -> Result<usize> {
+    let num_w = ordered.len().to_string().len();
+    let moving_name = &store.servers[ordered[from_pos]].name;
+    let s = t();
+    let labels: Vec<String> = ordered
+        .iter()
+        .enumerate()
+        .map(|(pos, &idx)| {
+            let name = &store.servers[idx].name;
+            if pos == from_pos {
+                format!("{:>num_w$}. {name} ({})", pos + 1, s.reorder_current)
+            } else {
+                format!("{:>num_w$}. {name}", pos + 1)
+            }
+        })
+        .collect();
+    let title = fill(s.reorder_to, &[moving_name]);
+    let pick = Select::new(&title, labels)
+        .with_starting_cursor(from_pos)
+        .with_page_size(14)
+        .with_help_message(s.help_cancel)
+        .raw_prompt()?;
+    Ok(pick.index)
+}
+
+pub fn reorder(
+    store: &mut Store,
+    name: Option<String>,
+    position: Option<usize>,
+    reset: bool,
+) -> Result<()> {
+    if reset {
+        if store.reset_order() {
+            store.save()?;
+            crate::sync::publish(store);
+        }
+        ui::ok(t().reorder_reset_done);
+        return Ok(());
+    }
+    if store.servers.len() < 2 {
+        bail!(t().reorder_few);
+    }
+    if let Some(name) = name {
+        let idx = store.find(&name)?;
+        let ordered = store.ordered();
+        let from_pos = ordered.iter().position(|&i| i == idx).unwrap_or(0);
+        let to_pos = match position {
+            Some(pos) => {
+                if pos == 0 || pos > ordered.len() {
+                    bail!(fill(t().reorder_bad_pos, &[&ordered.len().to_string()]));
+                }
+                pos - 1
+            }
+            None => prompt_position(store, &ordered, from_pos)?,
+        };
+        let server_name = store.servers[idx].name.clone();
+        if store.move_server(from_pos, to_pos) {
+            store.save()?;
+            crate::sync::publish(store);
+        }
+        ui::ok(&fill(
+            t().reorder_moved,
+            &[&ui::bold(&server_name), &(to_pos + 1).to_string()],
+        ));
+        return Ok(());
+    }
+
+    let mut cursor = 0;
+    loop {
+        let ordered = store.ordered();
+        let num_w = ordered.len().to_string().len();
+        let name_w = width(store.servers.iter().map(|s| s.name.clone()), 0);
+        let mut items: Vec<Item> = ordered
+            .iter()
+            .enumerate()
+            .map(|(pos, &idx)| {
+                let server = &store.servers[idx];
+                Item {
+                    label: format!(
+                        "{:>num_w$}. {:<name_w$}   {}",
+                        pos + 1,
+                        server.name,
+                        server.address()
+                    ),
+                    short: server.name.clone(),
+                    action: Action::MoveServer(pos),
+                }
+            })
+            .collect();
+        if store.has_custom_order() {
+            items.push(Item::new(t().reorder_reset, Action::ResetOrder));
+        }
+        items.push(Item::new(t().back, Action::Back));
+
+        let start = cursor.min(items.len().saturating_sub(1));
+        let choice = match Select::new(t().reorder_which, items)
+            .with_formatter(&short_answer)
+            .with_starting_cursor(start)
+            .with_page_size(14)
+            .with_help_message(t().help_back)
+            .prompt()
+        {
+            Ok(choice) => choice,
+            Err(InquireError::OperationCanceled | InquireError::OperationInterrupted) => {
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
+
+        match choice.action {
+            Action::MoveServer(from_pos) => match prompt_position(store, &ordered, from_pos) {
+                Ok(to_pos) => {
+                    if store.move_server(from_pos, to_pos) {
+                        store.save()?;
+                        crate::sync::publish(store);
+                    }
+                    cursor = to_pos;
+                }
+                Err(e) if is_cancel(&e) => {
+                    cursor = from_pos;
+                }
+                Err(e) => return Err(e),
+            },
+            Action::ResetOrder => {
+                if store.reset_order() {
+                    store.save()?;
+                    crate::sync::publish(store);
+                }
+                ui::ok(t().reorder_reset_done);
+                cursor = 0;
+            }
+            _ => return Ok(()),
+        }
+    }
 }
 
 pub fn list(store: &Store) {
@@ -844,6 +981,7 @@ enum Action {
     Connect(usize),
     Add,
     Edit,
+    Reorder,
     Remove,
     Keys,
     Sync,
@@ -852,6 +990,8 @@ enum Action {
     Key(String),
     ImportKey,
     GenerateKey,
+    MoveServer(usize),
+    ResetOrder,
     Back,
 }
 
@@ -928,6 +1068,9 @@ pub fn menu(store: &mut Store) -> Result<()> {
         let s = t();
         items.push(Item::new(s.menu_add, Action::Add));
         items.push(Item::new(s.menu_edit, Action::Edit));
+        if store.servers.len() > 1 {
+            items.push(Item::new(s.menu_reorder, Action::Reorder));
+        }
         items.push(Item::new(s.menu_remove, Action::Remove));
         items.push(Item::new(s.menu_keys, Action::Keys));
         items.push(Item::new(s.menu_sync, Action::Sync));
@@ -951,6 +1094,7 @@ pub fn menu(store: &mut Store) -> Result<()> {
             Action::Connect(i) => connect_and_return(store, i),
             Action::Add => add(store, AddOptions::default()),
             Action::Edit => edit(store, None),
+            Action::Reorder => reorder(store, None, None, false),
             Action::Remove => remove(store, None, false, false),
             Action::Keys => keys_menu(store),
             Action::Sync => crate::sync::interactive(store),

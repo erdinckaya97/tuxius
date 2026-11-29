@@ -35,6 +35,9 @@ pub struct Server {
     pub keychain: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used: Option<u64>,
+    /// Custom display position (0-based). When set, overrides recent-use order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<u32>,
     /// When this server last changed. Sync uses it to keep the newer copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed: Option<u64>,
@@ -245,16 +248,66 @@ impl Store {
             .any(|(i, s)| Some(i) != except && s.name.eq_ignore_ascii_case(name))
     }
 
-    /// Indices ordered by most recently used, then by name.
+    /// Indices in display order: custom `order` first (if set), then most
+    /// recently used, then by name.
     pub fn ordered(&self) -> Vec<usize> {
         let mut idx: Vec<usize> = (0..self.servers.len()).collect();
         idx.sort_by(|&a, &b| {
             let (a, b) = (&self.servers[a], &self.servers[b]);
-            b.last_used
-                .cmp(&a.last_used)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            match (a.order, b.order) {
+                (Some(oa), Some(ob)) => oa.cmp(&ob),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+            .then_with(|| b.last_used.cmp(&a.last_used))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         idx
+    }
+
+    pub fn has_custom_order(&self) -> bool {
+        self.servers.iter().any(|s| s.order.is_some())
+    }
+
+    pub fn next_order(&self) -> Option<u32> {
+        self.servers
+            .iter()
+            .filter_map(|s| s.order)
+            .max()
+            .map(|m| m + 1)
+    }
+
+    /// Moves the server at display position `from_pos` to `to_pos` (0-based)
+    /// and saves explicit `order` values for all servers.
+    pub fn move_server(&mut self, from_pos: usize, to_pos: usize) -> bool {
+        let mut order = self.ordered();
+        if from_pos >= order.len() || to_pos >= order.len() || from_pos == to_pos {
+            return false;
+        }
+        let moved = order.remove(from_pos);
+        order.insert(to_pos, moved);
+        for (pos, idx) in order.into_iter().enumerate() {
+            let server = &mut self.servers[idx];
+            let target = Some(pos as u32);
+            if server.order != target {
+                server.order = target;
+                server.stamp();
+            }
+        }
+        true
+    }
+
+    /// Clears custom order so servers sort by most recently used again.
+    pub fn reset_order(&mut self) -> bool {
+        let mut changed = false;
+        for server in &mut self.servers {
+            if server.order.take().is_some() {
+                server.stamp();
+                changed = true;
+            }
+        }
+        changed
     }
 }
 
@@ -294,6 +347,7 @@ mod tests {
             password: None,
             keychain: false,
             last_used,
+            order: None,
             changed: None,
         }
     }
@@ -345,6 +399,34 @@ mod tests {
             path: PathBuf::new(),
         };
         assert_eq!(store.ordered(), vec![2, 1, 0]);
+    }
+
+    #[test]
+    fn reorders_and_resets_servers() {
+        let mut store = Store {
+            lang: None,
+            servers: vec![
+                server("alpha", Some(10)),
+                server("beta", Some(20)),
+                server("gamma", Some(30)),
+            ],
+            path: PathBuf::new(),
+        };
+        assert_eq!(store.ordered(), vec![2, 1, 0]);
+        assert!(!store.has_custom_order());
+
+        assert!(store.move_server(2, 0));
+        assert!(store.has_custom_order());
+        assert_eq!(store.ordered(), vec![0, 2, 1]);
+        assert_eq!(store.next_order(), Some(3));
+
+        // Connecting to another server preserves custom order.
+        store.servers[1].last_used = Some(999);
+        assert_eq!(store.ordered(), vec![0, 2, 1]);
+
+        assert!(store.reset_order());
+        assert!(!store.has_custom_order());
+        assert_eq!(store.ordered(), vec![1, 2, 0]);
     }
 
     #[test]

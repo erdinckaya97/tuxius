@@ -40,7 +40,7 @@ fn command(server: &Server, password: Option<&str>, extra: &[&str]) -> Result<Co
         "-o",
         "StrictHostKeyChecking=accept-new",
         "-o",
-        "ServerAliveInterval=30",
+        "ServerAliveInterval=15",
         "-o",
         "ConnectTimeout=10",
     ]);
@@ -141,7 +141,11 @@ fn session_command(server: &Server, remote: &[String]) -> Result<Command> {
         bail!(fill(t().key_missing, &[server.key_name(), &server.name]));
     }
     let password = server.saved_password()?;
-    let mut cmd = command(server, password.as_deref(), &[])?;
+    let mut cmd = command(
+        server,
+        password.as_deref(),
+        &["-o", "ServerAliveCountMax=20", "-o", "TCPKeepAlive=no"],
+    )?;
     cmd.args(remote);
     Ok(cmd)
 }

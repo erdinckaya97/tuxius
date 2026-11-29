@@ -59,6 +59,8 @@ pub struct VaultServer {
     pub password: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<u32>,
     #[serde(default)]
     pub changed: u64,
 }
@@ -318,6 +320,7 @@ mod tests {
             key: None,
             password: None,
             last_used: None,
+            order: None,
             changed,
         }
     }

@@ -430,6 +430,7 @@ fn export(store: &Store) -> Result<Bundle> {
             key: server.key.clone(),
             password,
             last_used: server.last_used,
+            order: server.order,
             changed: server.changed.unwrap_or(0),
         });
     }
@@ -491,6 +492,7 @@ fn apply(store: &mut Store, bundle: &Bundle) -> Result<()> {
             password: item.password.clone(),
             keychain: false,
             last_used: item.last_used,
+            order: item.order,
             changed: Some(item.changed),
         })
         .collect();
@@ -923,6 +925,7 @@ mod tests {
                 key: None,
                 password: Some("not-in-the-file".into()),
                 last_used: None,
+                order: None,
                 changed: 3,
             }],
             ..Bundle::default()

@@ -73,6 +73,17 @@ enum Command {
     },
     /// Edit a saved server
     Edit { name: Option<String> },
+    /// Change the order of saved servers
+    #[command(aliases = ["mv", "order"])]
+    Reorder {
+        /// Server to move (opens the interactive list when omitted)
+        name: Option<String>,
+        /// New 1-based position in the list
+        position: Option<usize>,
+        /// Reset back to most-recently-used order
+        #[arg(long, conflicts_with_all = ["name", "position"])]
+        reset: bool,
+    },
     /// Remove a saved server
     #[command(alias = "rm")]
     Remove {
@@ -193,6 +204,11 @@ fn run(cli: Cli) -> Result<()> {
             }
             Command::Connect { name, remote } => app::connect(&mut store, name, &remote),
             Command::Edit { name } => app::edit(&mut store, name),
+            Command::Reorder {
+                name,
+                position,
+                reset,
+            } => app::reorder(&mut store, name, position, reset),
             Command::Remove { name, yes, revoke } => app::remove(&mut store, name, yes, revoke),
             Command::Key { action } => match action {
                 None => app::keys_menu(&mut store),
