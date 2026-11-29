@@ -21,8 +21,7 @@
   <a href="#install">Install</a> ·
   <a href="#usage">Usage</a> ·
   <a href="#security">Security</a> ·
-  <a href="README.tr.md">Türkçe</a> ·
-  <a href="README.ru.md">Русский</a>
+  <a href="README.tr.md">Türkçe</a>
 </p>
 
 <p align="center">

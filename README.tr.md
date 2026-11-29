@@ -14,8 +14,7 @@
   <a href="#kurulum">Kurulum</a> ·
   <a href="#kullanım">Kullanım</a> ·
   <a href="#güvenlik">Güvenlik</a> ·
-  <a href="README.md">English</a> ·
-  <a href="README.ru.md">Русский</a>
+  <a href="README.md">English</a>
 </p>
 
 <p align="center">
