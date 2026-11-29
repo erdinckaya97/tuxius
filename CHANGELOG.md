@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.3
+
+- Interactive SSH sessions now use `ServerAliveInterval=15`, `ServerAliveCountMax=20`, and `TCPKeepAlive=no` to prevent idle timeouts and survive brief network drops
+- Reorder saved servers from the menu (`⇅ Reorder servers`) or via `tuxius reorder` (`mv`, `order`); custom order is preserved across connects and synced via `tuxius sync`
+
 ## v0.4.2
 
 - Leaving the port empty and pressing Enter picks 22 (or the current port when editing). Any other port you type is used as before
