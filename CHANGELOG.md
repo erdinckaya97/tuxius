@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.0
+
+- Added 9 new interface languages: Arabic (`ar`), Japanese (`ja`), Chinese (`zh`), Hindi (`hi`), German (`de`), Spanish (`es`), French (`fr`), Dutch (`nl`), and Portuguese (`pt`) — 12 languages total
+
 ## v0.4.3
 
 - Interactive SSH sessions now use `ServerAliveInterval=15`, `ServerAliveCountMax=20`, and `TCPKeepAlive=no` to prevent idle timeouts and survive brief network drops
