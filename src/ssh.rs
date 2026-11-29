@@ -136,13 +136,28 @@ pub fn check_password(server: &Server, password: &str) -> Result<()> {
 /// Hands the terminal to ssh: an interactive session, or `remote` run on the
 /// server when it's not empty. Exits with ssh's status on Windows; replaces
 /// the process elsewhere.
-pub fn connect(server: &Server, remote: &[String]) -> Result<()> {
+fn session_command(server: &Server, remote: &[String]) -> Result<Command> {
     if server.auth == Auth::Key && !keys::exists(server.key_name()) {
         bail!(fill(t().key_missing, &[server.key_name(), &server.name]));
     }
     let password = server.saved_password()?;
     let mut cmd = command(server, password.as_deref(), &[])?;
     cmd.args(remote);
+    Ok(cmd)
+}
+
+/// Runs ssh as a child and waits, so the caller (the menu) gets control back
+/// after the remote shell exits. Returns ssh's exit code.
+pub fn session(server: &Server) -> Result<i32> {
+    let status = session_command(server, &[])?
+        .status()
+        .context("could not run ssh (is OpenSSH installed?)")?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Replaces this process with ssh, so its exit code reaches the shell unchanged.
+pub fn connect(server: &Server, remote: &[String]) -> Result<()> {
+    let mut cmd = session_command(server, remote)?;
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

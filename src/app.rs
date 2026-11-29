@@ -141,30 +141,33 @@ fn prompt_user(default: &str) -> Result<String> {
 fn prompt_port(default: u16) -> Result<u16> {
     let suggested = default.to_string();
     let help = fill(t().help_port, &[&suggested]);
-    // No `with_default`: that draws "(22)" beside the cursor and also accepts
-    // an empty Enter as 22. A spare newline from the previous question was
-    // therefore saved as port 22 before another port could be typed.
+    // No `with_default`: that draws "(22)" beside the cursor, where it stays
+    // next to whatever is typed. The suggestion is only a placeholder, and
+    // an empty Enter picks it.
     let raw = Text::new(t().p_port)
         .with_placeholder(&suggested)
         .with_help_message(&help)
-        .with_validator(|input: &str| {
-            Ok(if parse_port(input).is_some() {
+        .with_validator(move |input: &str| {
+            Ok(if parse_port(input, default).is_some() {
                 Validation::Valid
             } else {
                 Validation::Invalid(t().port_error.into())
             })
         })
         .prompt()?;
-    match parse_port(&raw) {
+    match parse_port(&raw, default) {
         Some(port) => Ok(port),
         None => bail!(t().port_error),
     }
 }
 
-/// A port the user actually typed. Empty input is rejected so a leftover
-/// Enter cannot silently keep the suggestion.
-fn parse_port(input: &str) -> Option<u16> {
-    match input.trim().parse::<u16>() {
+/// The typed port, or `default` when the input is left empty.
+fn parse_port(input: &str, default: u16) -> Option<u16> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Some(default);
+    }
+    match input.parse::<u16>() {
         Ok(port) if port >= 1 => Some(port),
         _ => None,
     }
@@ -422,14 +425,36 @@ fn connect_index(store: &mut Store, idx: usize, remote: &[String]) -> Result<()>
     store.save()?;
     let server = &store.servers[idx];
     if remote.is_empty() {
-        eprintln!(
-            "  {} {} {}\n",
-            ui::accent("→"),
-            ui::bold(&server.name),
-            ui::dim(&server.address())
-        );
+        announce_connect(server);
     }
     ssh::connect(server, remote)
+}
+
+fn announce_connect(server: &Server) {
+    eprintln!(
+        "  {} {} {}\n",
+        ui::accent("→"),
+        ui::bold(&server.name),
+        ui::dim(&server.address())
+    );
+}
+
+/// Connects from the menu and comes back to it when the session ends.
+fn connect_and_return(store: &mut Store, idx: usize) -> Result<()> {
+    store.servers[idx].touch();
+    store.save()?;
+    let server = &store.servers[idx];
+    announce_connect(server);
+    let code = ssh::session(server)?;
+    eprintln!();
+    // ssh uses 255 for its own failures (unreachable host, refused login).
+    // Anything else is the remote shell's exit code, e.g. after `exit`.
+    if code == 255 {
+        ui::error(&fill(t().session_failed, &[&server.name]));
+    } else {
+        ui::ok(&fill(t().session_closed, &[&server.name]));
+    }
+    Ok(())
 }
 
 pub fn edit(store: &mut Store, name: Option<String>) -> Result<()> {
@@ -923,7 +948,7 @@ pub fn menu(store: &mut Store) -> Result<()> {
         };
 
         let result = match choice.action {
-            Action::Connect(i) => return connect_index(store, i, &[]),
+            Action::Connect(i) => connect_and_return(store, i),
             Action::Add => add(store, AddOptions::default()),
             Action::Edit => edit(store, None),
             Action::Remove => remove(store, None, false, false),
@@ -978,13 +1003,15 @@ mod tests {
     use super::parse_port;
 
     #[test]
-    fn port_must_be_typed() {
-        assert_eq!(parse_port(""), None);
-        assert_eq!(parse_port("   "), None);
-        assert_eq!(parse_port("0"), None);
-        assert_eq!(parse_port("65536"), None);
-        assert_eq!(parse_port("22"), Some(22));
-        assert_eq!(parse_port(" 2222 "), Some(2222));
-        assert_eq!(parse_port("65535"), Some(65535));
+    fn empty_port_uses_default() {
+        assert_eq!(parse_port("", 22), Some(22));
+        assert_eq!(parse_port("   ", 22), Some(22));
+        assert_eq!(parse_port("", 2222), Some(2222));
+        assert_eq!(parse_port("0", 22), None);
+        assert_eq!(parse_port("65536", 22), None);
+        assert_eq!(parse_port("abc", 22), None);
+        assert_eq!(parse_port("22", 2222), Some(22));
+        assert_eq!(parse_port(" 2222 ", 22), Some(2222));
+        assert_eq!(parse_port("65535", 22), Some(65535));
     }
 }
