@@ -1131,6 +1131,7 @@ pub fn language(store: &mut Store, code: Option<String>) -> Result<()> {
                 .unwrap_or(0);
             let pick = Select::new(t().p_lang, names)
                 .with_starting_cursor(start)
+                .with_page_size(12)
                 .raw_prompt()?;
             i18n::ALL[pick.index]
         }

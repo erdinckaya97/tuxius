@@ -101,7 +101,7 @@ enum Command {
         #[command(subcommand)]
         action: Option<KeyCommand>,
     },
-    /// Set the interface language: en, tr, ru (asks when omitted)
+    /// Set the interface language (asks when omitted)
     #[command(alias = "language")]
     Lang { code: Option<String> },
     /// Show where Tuxius keeps its files
