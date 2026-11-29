@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.4.2
 
 - Leaving the port empty and pressing Enter picks 22 (or the current port when editing). Any other port you type is used as before
 - Typing `exit` on a server picked from the menu brings you back to the Tuxius menu instead of closing Tuxius. `tuxius <name>` still hands the terminal straight to ssh
