@@ -229,6 +229,7 @@ pub struct Texts {
     pub update_done: &'static str,
     pub update_current: &'static str,
     pub update_ahead: &'static str,
+    #[cfg_attr(windows, allow(dead_code))] // only the Unix updater asks for sudo
     pub update_sudo: &'static str,
     pub update_failed: &'static str,
     pub update_no_curl: &'static str,
