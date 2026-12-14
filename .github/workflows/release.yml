@@ -16,10 +16,6 @@ jobs:
             os: ubuntu-latest
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
-          - target: x86_64-apple-darwin
-            os: macos-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
           - target: x86_64-pc-windows-msvc
             os: windows-latest
           - target: aarch64-pc-windows-msvc
@@ -47,8 +43,27 @@ jobs:
           name: tuxius-${{ matrix.target }}
           path: tuxius-${{ matrix.target }}.*
 
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - run: |
+          cargo build --release --locked --target x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+      - name: Package
+        run: |
+          tar -czf tuxius-x86_64-apple-darwin.tar.gz -C target/x86_64-apple-darwin/release tuxius
+          tar -czf tuxius-aarch64-apple-darwin.tar.gz -C target/aarch64-apple-darwin/release tuxius
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuxius-macos
+          path: tuxius-*-apple-darwin.tar.gz
+
   release:
-    needs: build
+    needs: [build, build-macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
