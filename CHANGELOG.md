@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.1
+
+- OpenSSH performance optimizations: interactive sessions now pass `IPQoS=none` to avoid Wi-Fi/router typing lag, all connections disable `GSSAPIAuthentication` to speed up login, and Unix sessions reuse connections via `ControlMaster`/`ControlPersist` for instant reconnects and remote commands
+
 ## v0.5.0
 
 - Added 9 new interface languages: Arabic (`ar`), Japanese (`ja`), Chinese (`zh`), Hindi (`hi`), German (`de`), Spanish (`es`), French (`fr`), Dutch (`nl`), and Portuguese (`pt`) — 12 languages total

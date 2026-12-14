@@ -2,6 +2,8 @@ use crate::i18n::{fill, t};
 use crate::keys;
 use crate::store::{Auth, Server};
 use anyhow::{Context, Result, bail};
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// When set, the binary acts as an `SSH_ASKPASS` helper and prints this value.
@@ -43,6 +45,8 @@ fn command(server: &Server, password: Option<&str>, extra: &[&str]) -> Result<Co
         "ServerAliveInterval=15",
         "-o",
         "ConnectTimeout=10",
+        "-o",
+        "GSSAPIAuthentication=no",
     ]);
     match (password, server.auth) {
         (Some(pw), _) => {
@@ -96,7 +100,7 @@ pub fn install_key(server: &Server, password: &str, key: &str) -> Result<()> {
         "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && \
          (grep -qxF '{pubkey}' ~/.ssh/authorized_keys || echo '{pubkey}' >> ~/.ssh/authorized_keys)"
     );
-    let mut cmd = command(server, Some(password), &[])?;
+    let mut cmd = command(server, Some(password), &["-o", "ControlMaster=no"])?;
     cmd.arg(script);
     run(cmd)?;
     verify_key(server, key)
@@ -106,7 +110,7 @@ pub fn verify_key(server: &Server, key: &str) -> Result<()> {
     let mut probe = server.clone();
     probe.auth = Auth::Key;
     probe.key = Some(key.to_string());
-    let mut cmd = command(&probe, None, &["-o", "BatchMode=yes"])?;
+    let mut cmd = command(&probe, None, &["-o", "BatchMode=yes", "-o", "ControlMaster=no"])?;
     cmd.arg("true");
     run(cmd).context(t().key_login_failed)
 }
@@ -122,15 +126,62 @@ pub fn revoke_key(server: &Server) -> Result<()> {
         "f=~/.ssh/authorized_keys; [ -f \"$f\" ] || exit 0; \
          grep -vF '{blob}' \"$f\" > \"$f.tuxius\"; cat \"$f.tuxius\" > \"$f\"; rm -f \"$f.tuxius\""
     );
-    let mut cmd = command(server, None, &["-o", "BatchMode=yes"])?;
+    let mut cmd = command(server, None, &["-o", "BatchMode=yes", "-o", "ControlMaster=no"])?;
     cmd.arg(script);
     run(cmd)
 }
 
 pub fn check_password(server: &Server, password: &str) -> Result<()> {
-    let mut cmd = command(server, Some(password), &[])?;
+    let mut cmd = command(server, Some(password), &["-o", "ControlMaster=no"])?;
     cmd.arg("true");
     run(cmd)
+}
+
+#[cfg(unix)]
+fn socket_id(server: &Server) -> String {
+    // 64-bit FNV-1a hash keeps socket filenames short and distinct across
+    // servers, targets, and auth methods.
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h ^= 0xff;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    };
+    mix(server.name.as_bytes());
+    mix(server.user.as_bytes());
+    mix(server.host.as_bytes());
+    mix(&server.port.to_be_bytes());
+    mix(&[match server.auth {
+        Auth::Key => 1,
+        Auth::Password => 2,
+    }]);
+    if server.auth == Auth::Key {
+        mix(server.key_name().as_bytes());
+    }
+    format!("{h:016x}")
+}
+
+#[cfg(unix)]
+fn control_path_in(base: &std::path::Path, server: &Server) -> Option<PathBuf> {
+    let dir = base.join("ctl");
+    let path = dir.join(socket_id(server));
+    // macOS limits Unix socket paths to 104 bytes, and OpenSSH appends a
+    // 17-byte random suffix while creating the socket.
+    if path.as_os_str().len() > 80 {
+        return None;
+    }
+    crate::private::create_dir(&dir).ok()?;
+    Some(path)
+}
+
+#[cfg(unix)]
+fn control_path(server: &Server) -> Option<String> {
+    let base = crate::store::config_dir().ok()?;
+    let path = control_path_in(&base, server)?;
+    Some(path.to_str()?.replace('%', "%%"))
 }
 
 /// Hands the terminal to ssh: an interactive session, or `remote` run on the
@@ -141,11 +192,30 @@ fn session_command(server: &Server, remote: &[String]) -> Result<Command> {
         bail!(fill(t().key_missing, &[server.key_name(), &server.name]));
     }
     let password = server.saved_password()?;
-    let mut cmd = command(
-        server,
-        password.as_deref(),
-        &["-o", "ServerAliveCountMax=20", "-o", "TCPKeepAlive=no"],
-    )?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut extra = vec![
+        "-o".to_string(),
+        "ServerAliveCountMax=20".to_string(),
+        "-o".to_string(),
+        "TCPKeepAlive=no".to_string(),
+        // Many Wi-Fi routers and ISPs mishandle DSCP/TOS QoS markings
+        // (OpenSSH's default `lowdelay throughput`), causing interactive lag.
+        "-o".to_string(),
+        "IPQoS=none".to_string(),
+    ];
+    #[cfg(unix)]
+    if let Some(ctl) = control_path(server) {
+        extra.extend([
+            "-o".to_string(),
+            "ControlMaster=auto".to_string(),
+            "-o".to_string(),
+            "ControlPersist=10m".to_string(),
+            "-o".to_string(),
+            format!("ControlPath={ctl}"),
+        ]);
+    }
+    let extra_refs: Vec<&str> = extra.iter().map(String::as_str).collect();
+    let mut cmd = command(server, password.as_deref(), &extra_refs)?;
     cmd.args(remote);
     Ok(cmd)
 }
@@ -173,5 +243,55 @@ pub fn connect(server: &Server, remote: &[String]) -> Result<()> {
             .status()
             .context("could not run ssh (is OpenSSH installed?)")?;
         std::process::exit(status.code().unwrap_or(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_server(name: &str, auth: Auth) -> Server {
+        Server {
+            name: name.into(),
+            host: "10.0.0.1".into(),
+            user: "root".into(),
+            port: 22,
+            auth,
+            key: None,
+            password: None,
+            keychain: false,
+            last_used: None,
+            order: None,
+            changed: None,
+        }
+    }
+
+    #[test]
+    fn command_disables_gssapi() {
+        let server = sample_server("web", Auth::Password);
+        let cmd = command(&server, None, &[]).unwrap();
+        let args: Vec<&str> = cmd.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert!(args.contains(&"GSSAPIAuthentication=no"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn socket_id_distinguishes_auth_and_keys() {
+        let a = sample_server("web", Auth::Key);
+        let b = sample_server("web", Auth::Password);
+        let mut c = sample_server("web", Auth::Key);
+        c.key = Some("work".into());
+
+        assert_eq!(socket_id(&a).len(), 16);
+        assert_ne!(socket_id(&a), socket_id(&b));
+        assert_ne!(socket_id(&a), socket_id(&c));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn control_path_skips_overly_long_paths() {
+        let server = sample_server("web", Auth::Key);
+        let long_base = PathBuf::from("/".to_string() + &"a".repeat(70));
+        assert!(control_path_in(&long_base, &server).is_none());
     }
 }
